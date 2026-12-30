@@ -5,11 +5,13 @@ A super simple FastAPI application that allows students to view and sign up
 for extracurricular activities at Mergington High School.
 """
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
+import json
 import os
 from pathlib import Path
+import secrets
 
 app = FastAPI(title="Mergington High School API",
               description="API for viewing and signing up for extracurricular activities")
@@ -18,6 +20,20 @@ app = FastAPI(title="Mergington High School API",
 current_dir = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=os.path.join(Path(__file__).parent,
           "static")), name="static")
+
+# Teacher credentials are loaded from a local JSON file.
+teachers_file = Path(__file__).parent / "teachers.json"
+with teachers_file.open("r", encoding="utf-8") as file:
+    teachers = json.load(file)
+
+active_admin_tokens = set()
+
+
+def require_admin(x_admin_token: str | None = Header(default=None)):
+    if x_admin_token not in active_admin_tokens:
+        raise HTTPException(status_code=401, detail="Admin authentication required")
+
+    return x_admin_token
 
 # In-memory activity database
 activities = {
@@ -88,9 +104,33 @@ def get_activities():
     return activities
 
 
+@app.post("/admin/login")
+def admin_login(username: str, password: str):
+    """Create a session token for a configured teacher."""
+    if teachers.get(username) != password:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    token = secrets.token_urlsafe(32)
+    active_admin_tokens.add(token)
+    return {"token": token, "username": username}
+
+
+@app.post("/admin/logout")
+def admin_logout(x_admin_token: str | None = Header(default=None)):
+    if x_admin_token:
+        active_admin_tokens.discard(x_admin_token)
+    return {"message": "Logged out"}
+
+
 @app.post("/activities/{activity_name}/signup")
-def signup_for_activity(activity_name: str, email: str):
-    """Sign up a student for an activity"""
+def signup_for_activity(
+    activity_name: str,
+    email: str,
+    x_admin_token: str | None = Header(default=None),
+):
+    """Register a student for an activity as an authenticated teacher."""
+    require_admin(x_admin_token)
+
     # Validate activity exists
     if activity_name not in activities:
         raise HTTPException(status_code=404, detail="Activity not found")
@@ -105,13 +145,25 @@ def signup_for_activity(activity_name: str, email: str):
             detail="Student is already signed up"
         )
 
+    if len(activity["participants"]) >= activity["max_participants"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Activity is full"
+        )
+
     # Add student
     activity["participants"].append(email)
     return {"message": f"Signed up {email} for {activity_name}"}
 
 
 @app.delete("/activities/{activity_name}/unregister")
-def unregister_from_activity(activity_name: str, email: str):
+def unregister_from_activity(
+    activity_name: str,
+    email: str,
+    x_admin_token: str | None = Header(default=None),
+):
+    require_admin(x_admin_token)
+
     """Unregister a student from an activity"""
     # Validate activity exists
     if activity_name not in activities:

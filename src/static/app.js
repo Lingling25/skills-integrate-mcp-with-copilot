@@ -2,7 +2,97 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitiesList = document.getElementById("activities-list");
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
+  const signupContainer = document.getElementById("signup-container");
   const messageDiv = document.getElementById("message");
+  const adminToggle = document.getElementById("admin-toggle");
+  const loginModal = document.getElementById("login-modal");
+  const loginClose = document.getElementById("login-close");
+  const loginForm = document.getElementById("login-form");
+  const loginMessage = document.getElementById("login-message");
+
+  let adminToken = sessionStorage.getItem("adminToken");
+  let adminUsername = sessionStorage.getItem("adminUsername");
+
+  function updateAdminUi() {
+    const isLoggedIn = Boolean(adminToken);
+    signupContainer.classList.toggle("hidden", !isLoggedIn);
+    adminToggle.textContent = isLoggedIn
+      ? `Log Out (${adminUsername})`
+      : "Teacher Login";
+  }
+
+  function showLoginModal() {
+    loginModal.classList.remove("hidden");
+    document.getElementById("username").focus();
+  }
+
+  function hideLoginModal() {
+    loginModal.classList.add("hidden");
+    loginForm.reset();
+    loginMessage.classList.add("hidden");
+  }
+
+  function showLoginMessage(text, isError) {
+    loginMessage.textContent = text;
+    loginMessage.className = isError ? "error" : "success";
+  }
+
+  adminToggle.addEventListener("click", async () => {
+    if (!adminToken) {
+      showLoginModal();
+      return;
+    }
+
+    try {
+      await fetch("/admin/logout", {
+        method: "POST",
+        headers: { "X-Admin-Token": adminToken },
+      });
+    } finally {
+      adminToken = null;
+      adminUsername = null;
+      sessionStorage.removeItem("adminToken");
+      sessionStorage.removeItem("adminUsername");
+      updateAdminUi();
+      fetchActivities();
+    }
+  });
+
+  loginClose.addEventListener("click", hideLoginModal);
+  loginModal.addEventListener("click", (event) => {
+    if (event.target === loginModal) hideLoginModal();
+  });
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+
+    try {
+      const response = await fetch(
+        `/admin/login?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
+        { method: "POST" }
+      );
+      const result = await response.json();
+
+      if (!response.ok) {
+        showLoginMessage(result.detail || "Login failed", true);
+        return;
+      }
+
+      adminToken = result.token;
+      adminUsername = result.username;
+      sessionStorage.setItem("adminToken", adminToken);
+      sessionStorage.setItem("adminUsername", adminUsername);
+      updateAdminUi();
+      hideLoginModal();
+      fetchActivities();
+    } catch (error) {
+      showLoginMessage("Unable to log in. Please try again.", true);
+      console.error("Error logging in:", error);
+    }
+  });
 
   // Function to fetch activities from API
   async function fetchActivities() {
@@ -12,6 +102,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Clear loading message
       activitiesList.innerHTML = "";
+      activitySelect.innerHTML =
+        '<option value="">-- Select an activity --</option>';
 
       // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
@@ -30,7 +122,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${details.participants
                   .map(
                     (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                      `<li><span class="participant-email">${email}</span>${
+                        adminToken
+                          ? `<button class="delete-btn" data-activity="${name}" data-email="${email}" aria-label="Remove ${email}">❌</button>`
+                          : ""
+                      }</li>`
                   )
                   .join("")}
               </ul>
@@ -80,6 +176,7 @@ document.addEventListener("DOMContentLoaded", () => {
         )}/unregister?email=${encodeURIComponent(email)}`,
         {
           method: "DELETE",
+          headers: { "X-Admin-Token": adminToken },
         }
       );
 
@@ -124,6 +221,7 @@ document.addEventListener("DOMContentLoaded", () => {
         )}/signup?email=${encodeURIComponent(email)}`,
         {
           method: "POST",
+          headers: { "X-Admin-Token": adminToken },
         }
       );
 
@@ -156,5 +254,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Initialize app
+  updateAdminUi();
   fetchActivities();
 });
